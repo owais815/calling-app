@@ -3583,7 +3583,7 @@ async function loadCourseMaterials() {
     }
     listEl.innerHTML = '<div class="lms-panel-loading"><span class="lms-spinner"></span> Loading\u2026</div>';
     try {
-        const res = await fetch(`${lmsApiUrl}/course-pdfs/${lmsCourseId}`, {
+        const res = await fetch(`${lmsApiUrl}/api/course-pdfs/${lmsCourseId}`, {
             headers: { Authorization: `Bearer ${lmsToken}` },
         });
         if (!res.ok) throw new Error('Failed');
@@ -3641,7 +3641,7 @@ async function loadAttendanceSheet() {
     }
     bodyEl.innerHTML = '<div class="lms-panel-loading"><span class="lms-spinner"></span> Loading students\u2026</div>';
     try {
-        const res = await fetch(`${lmsApiUrl}/attendance/session/${lmsSessionId}`, {
+        const res = await fetch(`${lmsApiUrl}/api/attendance/session/${lmsSessionId}`, {
             headers: { Authorization: `Bearer ${lmsToken}` },
         });
         if (!res.ok) throw new Error('Failed');
@@ -3721,7 +3721,7 @@ async function saveAttendance() {
         status: lmsAttendanceStatuses[s.studentId] || 'Present',
     }));
     try {
-        const res = await fetch(`${lmsApiUrl}/attendance/bulk-mark`, {
+        const res = await fetch(`${lmsApiUrl}/api/attendance/bulk-mark`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${lmsToken}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ sessionId: Number(lmsSessionId), records }),
