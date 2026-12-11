@@ -5,8 +5,8 @@
   "main": "Server.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node init && node --env-file=.env app/src/Server.js",
-    "start-dev": "node init && nodemon --exec 'node --env-file=.env' app/src/Server.js",
+    "start": "node --env-file=.env app/src/Server.js",
+    "start-dev": "nodemon --exec 'node --env-file=.env' app/src/Server.js",
     "debug": "DEBUG='mediasoup*' node --env-file=.env app/src/Server.js",
     "compile": "npx browserify public/sfu/MediasoupClientCompile.js -o public/sfu/MediasoupClient.js",
     "lint": "npx prettier --write .",
