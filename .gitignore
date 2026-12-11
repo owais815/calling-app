@@ -28,3 +28,4 @@ rtmp
 # local secrets
 !.env.example
 !.env.template
+.env
