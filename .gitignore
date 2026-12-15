@@ -26,5 +26,7 @@ rtmp
 
 .gitignore
 # local secrets
+.env
+.env.*
 !.env.example
 !.env.template
