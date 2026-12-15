@@ -6,7 +6,11 @@ on:
       - main
 
 jobs:
+  guard:
+    uses: ./.github/workflows/malware-guard.yml
+
   deploy:
+    needs: guard
     runs-on: ubuntu-latest
 
     steps:
