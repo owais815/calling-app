@@ -167,6 +167,44 @@ const VideoAI = {
 // Recording
 let recordedBlobs = [];
 
+// Achievement effects a teacher can send besides the original star (effect id -> look).
+//   mode:  burst (from centre) | cannons (from both bottom corners) | rain (from top) | rise (from bottom)
+//   shape: rect (confetti) | coin | heart | dot
+const LMS_REWARD_EFFECTS = {
+    confetti: {
+        emoji: '🎉',
+        title: 'Great Job!',
+        glow: '#22d3ee',
+        mode: 'cannons',
+        shape: 'rect',
+        colors: ['#f43f5e', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7', '#22d3ee', '#ffffff'],
+    },
+    trophy: {
+        emoji: '🏆',
+        title: 'Champion!',
+        glow: '#fbbf24',
+        mode: 'rain',
+        shape: 'coin',
+        colors: ['#FFD700', '#FFC107', '#FFB300', '#FFE082'],
+    },
+    heart: {
+        emoji: '💖',
+        title: 'Excellent!',
+        glow: '#f472b6',
+        mode: 'rise',
+        shape: 'heart',
+        colors: ['#f472b6', '#ec4899', '#fb7185', '#f9a8d4', '#ffffff'],
+    },
+    rocket: {
+        emoji: '🚀',
+        title: 'Keep it up!',
+        glow: '#a78bfa',
+        mode: 'burst',
+        shape: 'dot',
+        colors: ['#a78bfa', '#818cf8', '#38bdf8', '#f0abfc', '#ffffff'],
+    },
+};
+
 class RoomClient {
     constructor(
         localAudioEl,
@@ -6364,6 +6402,13 @@ class RoomClient {
         const overlay = document.getElementById('achievementOverlay');
         if (!overlay) return;
 
+        // Additional reward effects (chosen in the teacher's picker). The original
+        // star celebration below is unchanged and stays the default.
+        const effects = RoomClient.REWARD_EFFECTS;
+        if (typeof cmd.effect === 'string' && Object.prototype.hasOwnProperty.call(effects, cmd.effect)) {
+            return this.handleRewardEffect(cmd, effects[cmd.effect], overlay);
+        }
+
         // Inject keyframe style once
         if (!document.getElementById('lmsAchievementStyle')) {
             const style = document.createElement('style');
@@ -6493,6 +6538,181 @@ class RoomClient {
         }, 2700);
 
         // Safety cleanup if something goes wrong
+        setTimeout(() => {
+            cancelAnimationFrame(rafId);
+            overlay.style.display = 'none';
+            overlay.innerHTML = '';
+        }, 4000);
+    }
+
+    // Additional achievement effects (see LMS_REWARD_EFFECTS above the class). Each one
+    // shows a centre badge plus a particle animation, using the same overlay, timing
+    // and clean-up as the star celebration.
+    static get REWARD_EFFECTS() {
+        return LMS_REWARD_EFFECTS;
+    }
+
+    handleRewardEffect(cmd, fx, overlay) {
+        if (!document.getElementById('lmsAchievementStyle')) {
+            const style = document.createElement('style');
+            style.id = 'lmsAchievementStyle';
+            style.textContent = `
+                @keyframes lmsAchPop {
+                    0%   { transform: translate(-50%, -50%) scale(0); opacity: 0; }
+                    65%  { transform: translate(-50%, -50%) scale(1.2); opacity: 1; }
+                    100% { transform: translate(-50%, -50%) scale(1);   opacity: 1; }
+                }
+                @keyframes lmsAchFade {
+                    0%   { opacity: 1; }
+                    100% { opacity: 0; }
+                }
+            `;
+            document.head.appendChild(style);
+        }
+
+        overlay.innerHTML = '';
+        overlay.style.display = 'block';
+
+        const canvas = document.createElement('canvas');
+        canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;';
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        overlay.appendChild(canvas);
+        const ctx = canvas.getContext('2d');
+        const W = canvas.width,
+            H = canvas.height;
+
+        const msgEl = document.createElement('div');
+        msgEl.style.cssText = `
+            position: absolute;
+            top: 50%; left: 50%;
+            text-align: center;
+            pointer-events: none;
+            animation: lmsAchPop 0.65s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+        `;
+        const emojiEl = document.createElement('div');
+        emojiEl.style.cssText = `font-size:72px;line-height:1;filter:drop-shadow(0 0 18px ${fx.glow})`;
+        emojiEl.textContent = fx.emoji;
+        const titleEl = document.createElement('div');
+        titleEl.style.cssText =
+            'font-size:22px;font-weight:700;color:#fff;text-shadow:0 2px 10px rgba(0,0,0,0.9);margin-top:10px;';
+        titleEl.textContent = fx.title;
+        const fromEl = document.createElement('div');
+        fromEl.style.cssText = 'font-size:14px;color:#fde68a;margin-top:6px;text-shadow:0 1px 6px rgba(0,0,0,0.8);';
+        fromEl.textContent = `from ${(cmd.peer_name || 'Teacher').slice(0, 24)}`;
+        msgEl.append(emojiEl, titleEl, fromEl);
+        overlay.appendChild(msgEl);
+
+        const rnd = (a, b) => a + Math.random() * (b - a);
+        const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+        const COUNT = fx.mode === 'rain' || fx.mode === 'rise' ? 70 : 110;
+        const particles = Array.from({ length: COUNT }, (_, i) => {
+            const p = {
+                size: fx.shape === 'dot' ? rnd(3, 7) : rnd(7, 15),
+                color: pick(fx.colors),
+                rot: rnd(0, Math.PI * 2),
+                rotV: rnd(-0.2, 0.2),
+                phase: rnd(0, Math.PI * 2),
+                gravity: 0.2,
+                drag: 0.985,
+            };
+            if (fx.mode === 'cannons') {
+                const left = i % 2 === 0;
+                p.x = left ? 0 : W;
+                p.y = H;
+                p.vx = (left ? 1 : -1) * rnd(5, 13);
+                p.vy = -rnd(11, 20);
+                p.gravity = 0.28;
+            } else if (fx.mode === 'rain') {
+                p.x = rnd(0, W);
+                p.y = -rnd(20, H * 0.6);
+                p.vx = rnd(-0.6, 0.6);
+                p.vy = rnd(2.5, 5);
+                p.gravity = 0.04;
+                p.drag = 1;
+            } else if (fx.mode === 'rise') {
+                p.x = rnd(0, W);
+                p.y = H + rnd(20, H * 0.4);
+                p.vx = 0;
+                p.vy = -rnd(2.5, 5.5);
+                p.gravity = 0;
+                p.drag = 1;
+                p.rotV = 0;
+                p.rot = 0;
+            } else {
+                const angle = rnd(0, Math.PI * 2);
+                const speed = rnd(4, 13);
+                p.x = W / 2;
+                p.y = H / 2;
+                p.vx = Math.cos(angle) * speed;
+                p.vy = Math.sin(angle) * speed - 3;
+            }
+            return p;
+        });
+
+        const drawShape = (p, alpha) => {
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rot);
+            ctx.globalAlpha = Math.max(0, alpha);
+            ctx.fillStyle = p.color;
+            ctx.shadowColor = p.color;
+            ctx.shadowBlur = fx.shape === 'dot' ? 10 : 4;
+            const s = p.size;
+            if (fx.shape === 'rect') {
+                ctx.fillRect(-s / 2, -s / 4, s, s / 2);
+            } else if (fx.shape === 'coin') {
+                ctx.beginPath();
+                ctx.ellipse(0, 0, s * 0.6, s * 0.6 * Math.abs(Math.cos(p.rot)) + 1, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = '#fff8dc';
+                ctx.lineWidth = 1.2;
+                ctx.stroke();
+            } else if (fx.shape === 'heart') {
+                ctx.beginPath();
+                ctx.moveTo(0, s * 0.35);
+                ctx.bezierCurveTo(-s, -s * 0.3, -s * 0.45, -s, 0, -s * 0.45);
+                ctx.bezierCurveTo(s * 0.45, -s, s, -s * 0.3, 0, s * 0.35);
+                ctx.fill();
+            } else {
+                ctx.beginPath();
+                ctx.arc(0, 0, s, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+        };
+
+        const TOTAL = 210; // ~3.5s at 60fps, same as the star
+        const FADE_START = 140;
+        let frame = 0;
+        let rafId;
+
+        const animate = () => {
+            ctx.clearRect(0, 0, W, H);
+            particles.forEach((p) => {
+                p.vy += p.gravity;
+                p.vx *= p.drag;
+                p.vy *= p.drag;
+                p.x += p.vx + (fx.mode === 'rise' ? Math.sin(frame / 15 + p.phase) * 0.8 : 0);
+                p.y += p.vy;
+                p.rot += p.rotV;
+                const alpha = frame < FADE_START ? 1 : 1 - (frame - FADE_START) / (TOTAL - FADE_START);
+                drawShape(p, alpha);
+            });
+            frame++;
+            if (frame < TOTAL) {
+                rafId = requestAnimationFrame(animate);
+            } else {
+                overlay.style.display = 'none';
+                overlay.innerHTML = '';
+            }
+        };
+        rafId = requestAnimationFrame(animate);
+
+        setTimeout(() => {
+            if (msgEl.parentNode) msgEl.style.animation = 'lmsAchFade 0.8s ease-out forwards';
+        }, 2700);
+
         setTimeout(() => {
             cancelAnimationFrame(rafId);
             overlay.style.display = 'none';

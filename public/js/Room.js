@@ -245,6 +245,13 @@ let wbPointerActive = false; // laser pointer mode
 let wbPop = [];
 let coords = {};
 
+// PDF pages panel: a PDF on the whiteboard is kept as separate pages
+let wbPdfPages = []; // [{ src, thumb, w, h }] — src/thumb are JPEG data URLs
+let wbPdfCurrentPage = -1; // index of the page shown on the board
+let wbPdfPageObjects = {}; // page index -> saved board objects (drawings) for that page
+let wbPdfPanelOpen = false;
+let wbPdfBusy = false; // true while a page is being placed on the board
+
 // Line drawing mode (Paint-style: click to set start, move, click to set end)
 let wbLineMode = false;
 let wbLineTempObj = null;
@@ -2246,8 +2253,11 @@ function handleButtons() {
             wbMain.addEventListener('mousemove', (e) => {
                 if (!wbPointerActive || !rc.thereAreParticipants()) return;
                 const rect = wbMain.getBoundingClientRect();
-                const x = ((e.clientX - rect.left) / rect.width).toFixed(4);
-                const y = ((e.clientY - rect.top) / rect.height).toFixed(4);
+                // Send the position on the shared 1200x600 board (0..1), so it lands on the
+                // same spot for every peer whatever their screen size (canvas sits at main's top-left).
+                const zoom = (wbCanvas && wbCanvas.getZoom()) || 1;
+                const x = ((e.clientX - rect.left) / zoom / wbWidth).toFixed(4);
+                const y = ((e.clientY - rect.top) / zoom / wbHeight).toFixed(4);
                 rc.socket.emit('whiteboardAction', { peer_name: peer_name, action: 'pointer', x, y });
             });
             wbMain.addEventListener('mouseleave', () => {
@@ -3783,10 +3793,29 @@ async function showStarPicker() {
         </button>
     `).join('');
 
+    // Reward to send. 'star' is the original celebration and stays the default.
+    const rewards = [
+        { id: 'star', emoji: '⭐', label: 'Star' },
+        { id: 'confetti', emoji: '🎉', label: 'Great Job' },
+        { id: 'trophy', emoji: '🏆', label: 'Champion' },
+        { id: 'heart', emoji: '💖', label: 'Excellent' },
+        { id: 'rocket', emoji: '🚀', label: 'Keep it up' },
+    ];
+    let selectedReward = rewards[0];
+    const rewardsHtml = rewards.map((r, i) => `
+        <button type="button" class="lms-ach-effect-btn" data-effect="${r.id}"
+            style="display:flex;flex-direction:column;align-items:center;gap:2px;flex:1 1 0;min-width:52px;
+                   padding:6px 2px;border-radius:8px;cursor:pointer;color:#fff;font-size:10.5px;
+                   background:${i === 0 ? 'rgba(251,191,36,0.18)' : 'rgba(255,255,255,0.06)'};
+                   border:1px solid ${i === 0 ? '#fbbf24' : 'rgba(255,255,255,0.12)'};">
+            <span style="font-size:20px;line-height:1">${r.emoji}</span>${r.label}
+        </button>
+    `).join('');
+
     Swal.fire({
         background: 'rgba(28,29,33,0.97)',
         position: 'center',
-        width: 340,
+        width: 380,
         padding: 0,
         customClass: { htmlContainer: 'lms-swal-container' },
         showConfirmButton: false,
@@ -3795,15 +3824,27 @@ async function showStarPicker() {
             <div style="font-family:'Comfortaa',sans-serif;padding:20px 16px 8px;">
                 <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;">
                     <span class="material-symbols-outlined" style="color:#fbbf24;font-size:22px">star</span>
-                    <span style="font-size:15px;font-weight:600;color:#fff;">Give Achievement Star</span>
+                    <span style="font-size:15px;font-weight:600;color:#fff;">Give Achievement</span>
                 </div>
+                <div style="font-size:12px;color:#9aa0a6;margin-bottom:8px;">Choose a reward:</div>
+                <div style="display:flex;gap:6px;margin-bottom:14px;">${rewardsHtml}</div>
                 <div style="font-size:12px;color:#9aa0a6;margin-bottom:12px;">
-                    Select a student — a star celebration will appear on their screen.
+                    Select a student — the celebration will appear on their screen.
                 </div>
                 <div style="display:flex;flex-direction:column;gap:8px;">${listHtml}</div>
             </div>
         `,
         didOpen: () => {
+            document.querySelectorAll('.lms-ach-effect-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    selectedReward = rewards.find(r => r.id === btn.dataset.effect) || rewards[0];
+                    document.querySelectorAll('.lms-ach-effect-btn').forEach(b => {
+                        const on = b === btn;
+                        b.style.background = on ? 'rgba(251,191,36,0.18)' : 'rgba(255,255,255,0.06)';
+                        b.style.borderColor = on ? '#fbbf24' : 'rgba(255,255,255,0.12)';
+                    });
+                });
+            });
             document.querySelectorAll('.lms-star-pick-btn').forEach(btn => {
                 btn.addEventListener('click', () => {
                     const pid = btn.dataset.pid;
@@ -3813,9 +3854,10 @@ async function showStarPicker() {
                         peer_id: pid,
                         broadcast: false,
                         peer_name: peer_name,   // teacher's name shown on student screen
+                        effect: selectedReward.id,
                     });
                     Swal.close();
-                    rc.userLog('success', `⭐ Achievement star sent to ${sname}`, 'top-end');
+                    rc.userLog('success', `${selectedReward.emoji} ${selectedReward.label} sent to ${sname}`, 'top-end');
                 });
             });
         },
@@ -3901,6 +3943,21 @@ function setupWhiteboard() {
     setupWhiteboardCanvas();
     setupWhiteboardCanvasSize();
     setupWhiteboardLocalListners();
+    setupWhiteboardResizeObserver();
+    setupWbPdfPagesPanel();
+}
+
+// The canvas fills the whiteboard box, so re-fit it whenever that box changes size
+// without a window resize (e.g. chat pinned/unpinned shrinks it to 75% width).
+function setupWhiteboardResizeObserver() {
+    const wbEl = document.getElementById('whiteboard');
+    if (!wbEl || typeof ResizeObserver === 'undefined') return;
+    let timer = null;
+    new ResizeObserver(() => {
+        if (!wbIsOpen || !wbCanvas) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => setupWhiteboardCanvasSize(), 150);
+    }).observe(wbEl);
 }
 
 function setupWhiteboardCanvas() {
@@ -3927,6 +3984,11 @@ function setupWhiteboardCanvasSize() {
         availH = wbEl.clientHeight - hdrH;
     }
 
+    // Leave room for the PDF pages panel when it is open.
+    availW -= wbPdfPanelReservedWidth();
+    availW = Math.max(availW, 1);
+    availH = Math.max(availH, 1);
+
     let optimalSize = [wbWidth, wbHeight];
     let scaleFactorX = availW / optimalSize[0];
     let scaleFactorY = availH / optimalSize[1];
@@ -3940,22 +4002,19 @@ function setupWhiteboardCanvasSize() {
         wbCanvas.setHeight(availH);
         wbCanvas.setZoom(scaleFactorX);
         setWhiteboardSize(availW, availH);
-    } else if (scaleFactorX < scaleFactorY && scaleFactorX < 1) {
-        wbCanvas.setWidth(optimalSize[0] * scaleFactorX);
-        wbCanvas.setHeight(optimalSize[1] * scaleFactorX);
-        wbCanvas.setZoom(scaleFactorX);
-        setWhiteboardSize(optimalSize[0] * scaleFactorX, optimalSize[1] * scaleFactorX);
-    } else if (scaleFactorX > scaleFactorY && scaleFactorY < 1) {
-        wbCanvas.setWidth(optimalSize[0] * scaleFactorY);
-        wbCanvas.setHeight(optimalSize[1] * scaleFactorY);
-        wbCanvas.setZoom(scaleFactorY);
-        setWhiteboardSize(optimalSize[0] * scaleFactorY, optimalSize[1] * scaleFactorY);
     } else {
-        wbCanvas.setWidth(optimalSize[0]);
-        wbCanvas.setHeight(optimalSize[1]);
-        wbCanvas.setZoom(1);
-        setWhiteboardSize(optimalSize[0], optimalSize[1]);
+        // Landscape (desktop, full screen, small window): the canvas fills the whole
+        // available area so every pixel is writable. Zoom uses the limiting axis, so the
+        // shared 1200x600 board is always fully visible on every peer and now also
+        // scales UP on large screens (previously it stayed fixed at 1200x600).
+        // Objects keep their board coordinates, so syncing between peers is unchanged.
+        const scale = Math.min(scaleFactorX, scaleFactorY);
+        wbCanvas.setWidth(availW);
+        wbCanvas.setHeight(availH);
+        wbCanvas.setZoom(scale);
+        setWhiteboardSize(availW, availH);
     }
+    wbPdfLayoutPanel();
     wbCanvas.calcOffset();
     wbCanvas.renderAll();
 }
@@ -4228,7 +4287,10 @@ function whiteboardAddObj(type) {
                         let reader = new FileReader();
                         reader.onload = async function (event) {
                             wbCanvas.requestRenderAll();
-                            await pdfToImage(event.target.result, wbCanvas);
+                            // Pages go to the pages panel; only the selected page is
+                            // placed on the board (previously all pages stacked at 0,0).
+                            const loaded = await wbPdfLoadDocument(event.target.result);
+                            if (!loaded) return;
                             whiteboardIsDrawingMode(false);
                             wbCanvasToJson();
                         };
@@ -4386,7 +4448,7 @@ function readBlob(blob) {
     });
 }
 
-async function loadPDF(pdfData, pages) {
+async function loadPDF(pdfData, pages, renderScale = window.devicePixelRatio) {
     const pdfjsLib = window['pdfjs-dist/build/pdf'];
     pdfData = pdfData instanceof Blob ? await readBlob(pdfData) : pdfData;
     const data = atob(pdfData.startsWith(Base64Prefix) ? pdfData.substring(Base64Prefix.length) : pdfData);
@@ -4398,7 +4460,7 @@ async function loadPDF(pdfData, pages) {
                 const pageNumber = i + 1;
                 if (pages && pages.indexOf(pageNumber) === -1) return null;
                 return pdf.getPage(pageNumber).then(async (page) => {
-                    const viewport = page.getViewport({ scale: window.devicePixelRatio });
+                    const viewport = page.getViewport({ scale: renderScale });
                     const canvas = document.createElement('canvas');
                     const context = canvas.getContext('2d');
                     canvas.height = viewport.height;
@@ -4434,6 +4496,181 @@ async function pdfToImage(pdfData, canvas) {
     } catch (error) {
         console.error('Error converting PDF to images', error.message);
         throw error.message;
+    }
+}
+
+// ####################################################
+// WHITEBOARD PDF PAGES PANEL
+// ####################################################
+// A PDF added to the whiteboard is kept as a list of pages shown as thumbnails in
+// a side panel. Clicking a thumbnail shows only that page on the board; drawings
+// made on a page are kept for that page while moving between pages. Students
+// receive the visible page through the existing whiteboard sync (wbCanvasToJson).
+
+function setupWbPdfPagesPanel() {
+    const closeBtn = document.getElementById('wbPdfPagesCloseBtn');
+    if (closeBtn) closeBtn.onclick = () => wbPdfSetPanelOpen(false);
+    const pagesBtn = document.getElementById('whiteboardPdfPagesBtn');
+    if (pagesBtn) pagesBtn.onclick = () => wbPdfSetPanelOpen(!wbPdfPanelOpen);
+}
+
+// Width the canvas must leave free on the right for the open panel.
+function wbPdfPanelReservedWidth() {
+    if (!wbPdfPanelOpen || wbPdfPages.length === 0) return 0;
+    const panel = document.getElementById('wbPdfPagesPanel');
+    return panel && panel.offsetWidth > 0 ? panel.offsetWidth + 10 : 0;
+}
+
+// Keep the panel level with the canvas (just under the toolbar, which can wrap).
+function wbPdfLayoutPanel() {
+    const panel = document.getElementById('wbPdfPagesPanel');
+    const wbMain = document.querySelector('#whiteboard main');
+    if (!panel || !wbMain) return;
+    panel.style.top = wbMain.offsetTop + 'px';
+}
+
+function wbPdfSetPanelOpen(open) {
+    const panel = document.getElementById('wbPdfPagesPanel');
+    const pagesBtn = document.getElementById('whiteboardPdfPagesBtn');
+    wbPdfPanelOpen = !!open && wbPdfPages.length > 0;
+    if (panel) panel.classList.toggle('hidden', !wbPdfPanelOpen);
+    if (pagesBtn) pagesBtn.classList.toggle('lms-wb-active', wbPdfPanelOpen);
+    if (wbCanvas) setupWhiteboardCanvasSize();
+}
+
+function wbPdfThumb(pageCanvas) {
+    const tw = 160;
+    const th = Math.max(1, Math.round((pageCanvas.height * tw) / pageCanvas.width));
+    const t = document.createElement('canvas');
+    t.width = tw;
+    t.height = th;
+    t.getContext('2d').drawImage(pageCanvas, 0, 0, tw, th);
+    return t.toDataURL('image/jpeg', 0.8);
+}
+
+function wbPdfRenderList() {
+    const list = document.getElementById('wbPdfPagesList');
+    const title = document.getElementById('wbPdfPagesTitle');
+    if (title) title.textContent = `Pages (${wbPdfPages.length})`;
+    if (!list) return;
+    list.innerHTML = '';
+    wbPdfPages.forEach((page, i) => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'wb-pdf-page' + (i === wbPdfCurrentPage ? ' active' : '');
+        item.title = `Page ${i + 1}`;
+        const img = document.createElement('img');
+        img.src = page.thumb;
+        img.alt = `Page ${i + 1}`;
+        const label = document.createElement('span');
+        label.textContent = String(i + 1);
+        item.appendChild(img);
+        item.appendChild(label);
+        item.onclick = () => wbPdfShowPage(i);
+        list.appendChild(item);
+    });
+}
+
+// Renders every page of the PDF, opens the panel and shows page 1.
+// Returns true when page 1 is on the board.
+async function wbPdfLoadDocument(pdfDataUrl) {
+    let canvases;
+    try {
+        userLog('info', 'Loading PDF pages...', 'top-end', 3000);
+        // Render at 2x at least so text stays sharp when the board is zoomed up.
+        canvases = await loadPDF(pdfDataUrl, undefined, Math.max(window.devicePixelRatio || 1, 2));
+    } catch (error) {
+        console.error('Error loading PDF for the whiteboard', error);
+        userLog('error', 'Unable to open this PDF file', 'top-end', 5000);
+        return false;
+    }
+    if (!canvases || canvases.length === 0) {
+        userLog('error', 'This PDF has no pages', 'top-end', 5000);
+        return false;
+    }
+    // A new PDF replaces the previous one: take the previous PDF's page image off the
+    // board (drawings and other images stay), otherwise it would cover the new page.
+    wbPdfRemovePageImages();
+    wbPdfPages = canvases.map((c) => ({
+        src: c.toDataURL('image/jpeg', 0.92),
+        thumb: wbPdfThumb(c),
+        w: c.width,
+        h: c.height,
+    }));
+    wbPdfPageObjects = {};
+    wbPdfCurrentPage = -1;
+    wbPdfRenderList();
+    const pagesBtn = document.getElementById('whiteboardPdfPagesBtn');
+    if (pagesBtn) show(pagesBtn);
+    wbPdfSetPanelOpen(true);
+    // Page 1 joins whatever is already on the board, like the previous import did.
+    await wbPdfShowPage(0, true);
+    return true;
+}
+
+function wbPdfRemovePageImages() {
+    if (!wbCanvas || wbPdfPages.length === 0) return;
+    const pageSrcs = new Set(wbPdfPages.map((p) => p.src));
+    const pageImages = wbCanvas
+        .getObjects()
+        .filter((o) => o.type === 'image' && typeof o.getSrc === 'function' && pageSrcs.has(o.getSrc()));
+    if (pageImages.length > 0) wbCanvas.remove(...pageImages);
+}
+
+function wbPdfSaveCurrentPage() {
+    if (!wbCanvas || wbPdfCurrentPage < 0) return;
+    const objects = wbCanvas.toJSON().objects;
+    if (objects && objects.length > 0) wbPdfPageObjects[wbPdfCurrentPage] = objects;
+    else delete wbPdfPageObjects[wbPdfCurrentPage];
+}
+
+// Places the page image scaled to fit the shared 1200x600 board, centred, behind drawings.
+function wbPdfAddPageImage(index) {
+    return new Promise((resolve) => {
+        const page = wbPdfPages[index];
+        fabric.Image.fromURL(page.src, (img) => {
+            const s = Math.min(wbWidth / page.w, wbHeight / page.h);
+            img.set({ left: (wbWidth - page.w * s) / 2, top: 0, scaleX: s, scaleY: s });
+            wbCanvas.add(img);
+            wbCanvas.sendToBack(img);
+            resolve();
+        });
+    });
+}
+
+function wbPdfRestoreObjects(objects) {
+    return new Promise((resolve) => {
+        fabric.util.enlivenObjects(objects, (enlivened) => {
+            enlivened.forEach((o) => wbCanvas.add(o));
+            resolve();
+        });
+    });
+}
+
+// keepBoard=true only for the first page of a newly added PDF.
+async function wbPdfShowPage(index, keepBoard = false) {
+    if (!wbCanvas || wbPdfBusy || index < 0 || index >= wbPdfPages.length) return;
+    // Clicking the page already shown does nothing (unless the board was cleared).
+    if (!keepBoard && index === wbPdfCurrentPage && wbCanvas.getObjects().length > 0) return;
+    wbPdfBusy = true;
+    try {
+        if (!keepBoard) {
+            wbPdfSaveCurrentPage();
+            wbCanvas.remove(...wbCanvas.getObjects());
+        }
+        wbPop = []; // undo/redo history belongs to the previous page
+        wbPdfCurrentPage = index;
+        const saved = wbPdfPageObjects[index];
+        if (saved && !keepBoard) {
+            await wbPdfRestoreObjects(saved);
+        } else {
+            await wbPdfAddPageImage(index);
+        }
+        wbCanvas.renderAll();
+        wbPdfRenderList();
+        if (!keepBoard) wbCanvasToJson(); // first page is synced by the import handler
+    } finally {
+        wbPdfBusy = false;
     }
 }
 
@@ -4710,9 +4947,10 @@ function whiteboardAction(data, emit = true) {
             const dot = document.getElementById('wbPointerDot');
             const wbMain = document.querySelector('#whiteboard main');
             if (dot && wbMain) {
-                const rect = wbMain.getBoundingClientRect();
-                dot.style.left = (parseFloat(data.x) * rect.width) + 'px';
-                dot.style.top = (parseFloat(data.y) * rect.height) + 'px';
+                // x/y are positions on the shared 1200x600 board (0..1); map them with the local zoom.
+                const zoom = (wbCanvas && wbCanvas.getZoom()) || 1;
+                dot.style.left = (parseFloat(data.x) * wbWidth * zoom) + 'px';
+                dot.style.top = (parseFloat(data.y) * wbHeight * zoom) + 'px';
                 dot.style.display = 'block';
             }
             break;

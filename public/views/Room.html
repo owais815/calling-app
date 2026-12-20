@@ -1344,6 +1344,7 @@ access to use this app.
                     <button id="whiteboardRedoBtn"><span class="material-symbols-outlined">redo</span></button>
                     <button id="whiteboardImgFileBtn"><span class="material-symbols-outlined">image</span></button>
                     <button id="whiteboardPdfFileBtn"><span class="material-symbols-outlined">picture_as_pdf</span></button>
+                    <button id="whiteboardPdfPagesBtn" class="hidden" title="PDF pages"><span class="material-symbols-outlined">auto_stories</span></button>
                     <button id="whiteboardImgUrlBtn"><span class="material-symbols-outlined">link</span></button>
                     <button id="whiteboardTextBtn"><span class="material-symbols-outlined">spellcheck</span></button>
                     <button id="whiteboardLineBtn"><span class="material-symbols-outlined">remove</span></button>
@@ -1391,6 +1392,14 @@ access to use this app.
                     z-index:9999;
                 "></div>
             </main>
+            <!-- PDF pages panel: one thumbnail per page; click to show that page on the board -->
+            <aside id="wbPdfPagesPanel" class="wb-pdf-pages hidden" aria-label="PDF pages">
+                <div class="wb-pdf-pages-header">
+                    <span id="wbPdfPagesTitle">Pages</span>
+                    <button id="wbPdfPagesCloseBtn" type="button" title="Hide pages"><span class="material-symbols-outlined">close</span></button>
+                </div>
+                <div id="wbPdfPagesList" class="wb-pdf-pages-list"></div>
+            </aside>
         </section>
 
         <!-- CHAT ROOM CONTAINER -->
