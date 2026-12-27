@@ -7,7 +7,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 RUN npm install --global --ignore-scripts pnpm@9.15.4
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --prod --frozen-lockfile --ignore-scripts
-RUN cd node_modules/mediasoup && MEDIASOUP_SKIP_WORKER_PREBUILT_DOWNLOAD=true node npm-scripts.mjs postinstall \
+# Without io_uring: Docker blocks it, and the media worker then stops at once.
+RUN cd node_modules/mediasoup && MESON_ARGS='-Dms_disable_liburing=true' MEDIASOUP_SKIP_WORKER_PREBUILT_DOWNLOAD=true node npm-scripts.mjs postinstall \
     && find -L worker/out -mindepth 2 -maxdepth 2 ! -name mediasoup-worker -exec rm -rf {} +
 
 FROM node:20-slim

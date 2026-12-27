@@ -52,6 +52,17 @@ jobs:
           if docker run --rm mirotalksfu-v2:${{ github.sha }} > out.txt 2>&1; then cat out.txt; exit 1; fi
           grep -q 'CALLING_APP_API_SECRET must be set' out.txt || { cat out.txt; exit 1; }
 
+      - name: It runs with the limits it has on the server
+        run: |
+          docker run -d --name try --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp -p 3012:3012 \
+            -e PORT=3012 -e BEHIND_PROXY=true -e MEDIASOUP_ANNOUNCED_IP=127.0.0.1 -e CALLING_APP_API_SECRET="$(openssl rand -hex 32)" \
+            -e LMS_API_URL=https://lms.example -e DASHBOARD_ORIGINS=https://dashboard.example mirotalksfu-v2:${{ github.sha }}
+          sleep 12
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3012/join || true)
+          [ "$code" = 401 ] && [ "$(docker inspect -f '{{.State.Running}}' try)" = true ] && ! docker logs try 2>&1 | grep -q 'Worker ERROR' \
+            || { docker logs --tail 30 try; exit 1; }
+          docker rm -f try
+
       - name: Pack
         run: |
           mkdir ship
