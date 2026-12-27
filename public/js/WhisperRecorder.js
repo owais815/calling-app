@@ -20,10 +20,8 @@
  *   isActive()           — returns true while recording
  */
 class WhisperRecorder {
-    constructor({ lmsSessionId, lmsApiUrl, lmsToken }) {
-        this.lmsSessionId = lmsSessionId;
-        this.lmsApiUrl    = lmsApiUrl || '';
-        this.lmsToken     = lmsToken  || '';
+    constructor({ classToken }) {
+        this.classToken = classToken;
         this.isRecording  = false;
     }
 
@@ -59,7 +57,6 @@ class WhisperRecorder {
 
     /** Format collected transcripts and POST to calling-app proxy */
     async _upload() {
-        if (!this.lmsSessionId) return;
         if (typeof transcription === 'undefined' || !transcription.transcripts || transcription.transcripts.length === 0) {
             console.log('[WhisperRecorder] No transcript text collected for this session.');
             return;
@@ -76,13 +73,9 @@ class WhisperRecorder {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'x-lms-token': this.lmsToken,
+                    'x-class-token': this.classToken,
                 },
-                body: JSON.stringify({
-                    lmsSessionId: this.lmsSessionId,
-                    transcriptText,
-                    lmsApiUrl: this.lmsApiUrl,
-                }),
+                body: JSON.stringify({ transcriptText }),
             });
 
             if (!resp.ok) {
@@ -101,10 +94,10 @@ class WhisperRecorder {
     /**
      * Best-effort pagehide upload via sendBeacon.
      * sendBeacon survives page unload but doesn't support custom headers,
-     * so we embed the lmsToken in the JSON body instead.
+     * so the class token goes in the JSON body instead.
      */
     stopAndUploadSync() {
-        if (!this.isRecording || !this.lmsSessionId) return;
+        if (!this.isRecording) return;
         this.isRecording = false;
 
         if (typeof transcription === 'undefined' || !transcription.transcripts || transcription.transcripts.length === 0) return;
@@ -114,7 +107,7 @@ class WhisperRecorder {
             .join('\n');
 
         const blob = new Blob(
-            [JSON.stringify({ lmsSessionId: this.lmsSessionId, transcriptText, lmsApiUrl: this.lmsApiUrl, lmsToken: this.lmsToken })],
+            [JSON.stringify({ transcriptText, token: this.classToken })],
             { type: 'application/json' },
         );
         navigator.sendBeacon('/api/v1/save-transcript-beacon', blob);

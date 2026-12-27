@@ -11,7 +11,7 @@ services:
             # Set this to your VPS public IP — required for WebRTC ICE candidates
             - MEDIASOUP_ANNOUNCED_IP=${MEDIASOUP_ANNOUNCED_IP}
             # LMS shared secret — must match backend CALLING_APP_API_SECRET
-            - CALLING_APP_API_SECRET=${CALLING_APP_API_SECRET:-lms_calling_secret_2026}
+            - CALLING_APP_API_SECRET=${CALLING_APP_API_SECRET:?set it in .env}
             - PORT=3010
             # nginx handles SSL termination — app runs plain HTTP internally
             - BEHIND_PROXY=true

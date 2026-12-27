@@ -50,7 +50,7 @@ cd "$CALLING_APP_DIR"
 
 cat > .env <<EOF
 MEDIASOUP_ANNOUNCED_IP=${VPS_IP}
-CALLING_APP_API_SECRET=lms_calling_secret_2026
+CALLING_APP_API_SECRET=${CALLING_APP_API_SECRET:?set it before running this script}
 EOF
 
 echo "==> .env written"

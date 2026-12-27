@@ -63,7 +63,7 @@ cd "$DEPLOY_DIR"
 echo "==> Writing .env..."
 cat > .env <<EOF
 MEDIASOUP_ANNOUNCED_IP=${VPS_IP}
-CALLING_APP_API_SECRET=lms_calling_secret_2026
+CALLING_APP_API_SECRET=${CALLING_APP_API_SECRET:?set it before running this script}
 EOF
 echo "==> .env written"
 
@@ -152,7 +152,7 @@ echo "    VPS_USERNAME            = root"
 echo "    VPS_SSH_KEY             = (private key content)"
 echo "    VPS_PORT                = 22"
 echo "    MEDIASOUP_ANNOUNCED_IP  = ${VPS_IP}"
-echo "    CALLING_APP_API_SECRET  = lms_calling_secret_2026"
+echo "    CALLING_APP_API_SECRET  = (the same random value as the backend)"
 echo ""
 echo "  Also update backend .env on VPS:"
 echo "    CALLING_APP_URL=https://${DOMAIN}"

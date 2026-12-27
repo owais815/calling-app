@@ -1,0 +1,159 @@
+name: Deploy Calling App v2
+
+# The class server for the QALMS v2 dashboard, beside the existing ones:
+#
+#   folder     /var/www/lms-calling-v2 (settings only; the code comes as an image)
+#   container  mirotalksfu-v2
+#   ports      HTTPS 3012 (the certificate the v2 backend uses), media 40300-40400
+#
+# The image is built here, so the server neither builds nor installs anything.
+on:
+  push:
+    branches:
+      - v2-calling
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-calling-app-v2
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    uses: ./.github/workflows/malware-guard.yml
+
+  deploy:
+    needs: guard
+    if: github.ref == 'refs/heads/v2-calling'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.v2
+          load: true
+          tags: mirotalksfu-v2:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: The image refuses to start without its settings
+        run: |
+          if docker run --rm mirotalksfu-v2:${{ github.sha }} > out.txt 2>&1; then cat out.txt; exit 1; fi
+          grep -q 'CALLING_APP_API_SECRET must be set' out.txt || { cat out.txt; exit 1; }
+
+      - name: Pack
+        run: |
+          mkdir ship
+          docker save mirotalksfu-v2:${{ github.sha }} | gzip -1 > ship/image.tar.gz
+          cp docker-compose.v2.yml ship/docker-compose.yml
+          ls -lh ship
+
+      - name: Send to the server
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT }}
+          source: ship/image.tar.gz,ship/docker-compose.yml
+          target: /var/www/lms-calling-v2
+          strip_components: 1
+
+      - name: Start
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT }}
+          command_timeout: 15m
+          script: |
+            set -euo pipefail
+            DIR=/var/www/lms-calling-v2
+            NAME=mirotalksfu-v2
+            PORT=3012
+            TAG='${{ github.sha }}'
+            cd "$DIR"
+            umask 077
+
+            # ── Ports: free on the first run, ours afterwards ─────────────────
+            if [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || true)" != "true" ]; then
+              if ss -ltnu | awk '{print $5}' | grep -qE "[:.]($PORT|40[34][0-9][0-9])\$"; then
+                echo "ERROR: port $PORT or a media port (40300-40499) is already in use; not started."; exit 1
+              fi
+            fi
+
+            # ── Certificate: the one the v2 backend already uses ──────────────
+            V2_ENV=/var/www/lms-backend-v2/.env
+            CERT=$(sed -n 's/^SSL_CERT_PATH=//p' "$V2_ENV")
+            KEY=$(sed -n 's/^SSL_KEY_PATH=//p' "$V2_ENV")
+            [ -s "$CERT" ] && [ -s "$KEY" ] || { echo "ERROR: certificate files not found."; exit 1; }
+
+            # ── Settings ──────────────────────────────────────────────────────
+            cat > .env << ENVEOF
+            NODE_ENV=production
+            PORT=$PORT
+            CALLING_APP_API_SECRET=${{ secrets.CALLING_APP_V2_API_SECRET }}
+            LMS_API_URL=https://api.qalms.si:8444
+            DASHBOARD_ORIGINS=https://qalms-final-dashboard.vercel.app
+            MEDIASOUP_ANNOUNCED_IP=${{ secrets.MEDIASOUP_ANNOUNCED_IP }}
+            RTC_MIN_PORT=40300
+            RTC_MAX_PORT=40400
+            SSL_CERT_PATH=$CERT
+            SSL_KEY_PATH=$KEY
+            SSL_DIR=$(dirname "$CERT")
+            SSL_REAL_DIR=$(dirname "$(readlink -f "$CERT")")
+            ENVEOF
+            sed -i 's/^[[:space:]]*//' .env
+            chmod 600 .env
+
+            # ── Image and container; the previous image is kept for going back ─
+            gunzip -c image.tar.gz | docker load
+            rm -f image.tar.gz
+            if docker image inspect "$NAME:current" >/dev/null 2>&1; then docker tag "$NAME:current" "$NAME:previous"; fi
+            docker tag "$NAME:$TAG" "$NAME:current"
+            docker compose -p lms-calling-v2 -f docker-compose.yml up -d --force-recreate mirotalksfu-v2
+
+            # ── Firewall: only the v2 ports, if ufw is active ─────────────────
+            if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
+              ufw allow $PORT/tcp >/dev/null
+              ufw allow 40300:40400/udp >/dev/null
+              ufw allow 40300:40400/tcp >/dev/null
+            fi
+
+            # ── Verify, or go back to the image that worked ───────────────────
+            code=000
+            for i in $(seq 1 45); do
+              code=$(curl -sk -o /dev/null -w '%{http_code}' "https://127.0.0.1:$PORT/join" || true)
+              [ "$code" = "401" ] && break
+              sleep 2
+            done
+            echo "v2 /join without a class token -> HTTP $code (401 expected)"
+            if [ "$code" != "401" ]; then
+              docker logs --tail 40 "$NAME" 2>&1 || true
+              if docker image inspect "$NAME:previous" >/dev/null 2>&1; then
+                docker tag "$NAME:previous" "$NAME:current"
+                docker compose -p lms-calling-v2 -f docker-compose.yml up -d --force-recreate mirotalksfu-v2
+                echo "The previous version was started again."
+              fi
+              exit 1
+            fi
+            echo "Deployed commit: $TAG"
+            docker ps --filter "name=^$NAME\$" --format '{{.Names}} {{.Status}}'
+
+            # ── Old v2 images only ────────────────────────────────────────────
+            keep=$(docker image inspect -f '{{.Id}}' "$NAME:current" "$NAME:previous" 2>/dev/null || true)
+            docker images "$NAME" --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' | while read -r ref id; do
+              case "$ref" in *:current|*:previous) ;; *) docker rmi "$ref" >/dev/null 2>&1 || true ;; esac
+            done

@@ -1081,41 +1081,14 @@ class RoomClient {
     }
 
     getReconnectDirectJoinURL() {
-        const { peer_video, peer_screen, peer_token } = this.peer_info;
-        const baseUrl = `${window.location.origin}/join`;
-        // Strip the last LMS-added suffix (pattern: -[alphanumeric]{3,10} at end of name)
-        // and replace it with a fresh timestamp+random suffix so each reconnect uses a
-        // unique peer_name that cannot collide with any lingering peer from the old session.
-        const nameBase = this.peer_name.replace(/-[a-z0-9]{3,10}$/, '') || this.peer_name;
-        const freshSuffix = Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
-        const freshName = `${nameBase}-${freshSuffix}`;
-        const queryParams = {
-            room: this.room_id,
-            roomPassword: this.RoomPassword,
-            name: freshName,
-            // Always rejoin with audio=true regardless of prior mute state.
-            // peer_info.peer_audio tracks the current mute/unmute toggle, not hardware
-            // capability. If the user was muted (by moderator, broadcasting mode, or
-            // manually) when they disconnected, using peer_audio=false here would make
-            // them rejoin with audio permanently paused and voice not working.
-            audio: true,
-            video: peer_video,
-            screen: peer_screen,
-            notify: 0,
-            isPresenter: isPresenter,
-        };
-        if (peer_token) queryParams.token = peer_token;
-        // Preserve LMS integration params across reconnects
-        if (lmsSessionId)    queryParams.lmsSessionId    = lmsSessionId;
-        if (lmsCourseId)     queryParams.lmsCourseId     = lmsCourseId;
-        if (lmsToken)        queryParams.lmsToken        = lmsToken;
-        if (lmsApiUrl)       queryParams.lmsApiUrl       = lmsApiUrl;
-        if (lmsUserRole)     queryParams.lmsUserRole     = lmsUserRole;
-        if (lmsProfileImage) queryParams.lmsProfileImage = lmsProfileImage;
-        const url = `${baseUrl}?${Object.entries(queryParams)
-            .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
-            .join('&')}`;
-        return url;
+        // The token names the room and the person. The microphone comes back on even if it was muted
+        // when the connection dropped; otherwise the person would rejoin without a voice.
+        const params = new URLSearchParams({
+            token: classToken,
+            audio: 'true',
+            video: String(Boolean(this.peer_info.peer_video)),
+        });
+        return `${window.location.origin}/join?${params}`;
     }
 
     // ####################################################
@@ -3615,7 +3588,7 @@ class RoomClient {
             this.chatPin(); // open pinned to right side by default
             this.sound('open');
             // Tell the LMS parent to close any open panel (Course Materials / Attendance)
-            window.parent.postMessage({ type: 'lmsClosePanels' }, '*');
+            tellDashboard({ type: 'lmsClosePanels' });
             this.showPeerAboutAndMessages('all', 'all');
         } else {
             this.chatUnpin();
@@ -5740,10 +5713,10 @@ class RoomClient {
                 this.userLog('info', `${icons.speech} Speech incoming messages ${status}`, 'top-end');
                 break;
             case 'transcriptIsPersistentMode':
-                // silent — hidden audit feature
+                // no message: the class transcript has its own standing notice
                 break;
             case 'transcriptShowOnMsg':
-                // silent — hidden audit feature
+                // no message: the class transcript has its own standing notice
                 break;
             case 'audio_start_muted':
                 this.userLog('info', `${icons.moderator} Moderator: everyone starts muted ${status}`, 'top-end');

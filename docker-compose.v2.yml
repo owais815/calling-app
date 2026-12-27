@@ -1,0 +1,23 @@
+# The v2 class server, beside the older ones: own container, ports and settings.
+# Written to /var/www/lms-calling-v2 by .github/workflows/deploy-calling-app-v2.yml.
+name: lms-calling-v2
+services:
+    mirotalksfu-v2:
+        image: mirotalksfu-v2:current
+        container_name: mirotalksfu-v2
+        restart: unless-stopped
+        env_file: .env
+        # Host network: media needs its real address and a range of ports.
+        network_mode: host
+        cap_drop: [ALL]
+        security_opt: ['no-new-privileges:true']
+        read_only: true
+        tmpfs: [/tmp]
+        mem_limit: 1500m
+        logging:
+            driver: json-file
+            options: { max-size: 10m, max-file: '3' }
+        volumes:
+            # The certificate, at the same paths as on the server.
+            - ${SSL_DIR:?}:${SSL_DIR}:ro
+            - ${SSL_REAL_DIR:?}:${SSL_REAL_DIR}:ro

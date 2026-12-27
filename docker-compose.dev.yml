@@ -9,7 +9,7 @@ services:
     privileged: true
     environment:
       - MEDIASOUP_ANNOUNCED_IP=${MEDIASOUP_ANNOUNCED_IP}
-      - CALLING_APP_API_SECRET=${CALLING_APP_API_SECRET:-lms_calling_secret_2026}
+      - CALLING_APP_API_SECRET=${CALLING_APP_API_SECRET:?set it in .env}
       - PORT=3011
       - BEHIND_PROXY=true
     volumes:

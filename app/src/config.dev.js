@@ -66,7 +66,7 @@ module.exports = {
         },
     },
     api: {
-        keySecret: process.env.CALLING_APP_API_SECRET || 'lms_calling_secret_2026',
+        keySecret: process.env.CALLING_APP_API_SECRET,
         allowed: {
             meetings: true,
             meeting: true,
@@ -106,13 +106,7 @@ module.exports = {
         users_from_db: false,
         users_api_endpoint: 'https://webrtc.mirotalk.com/api/v1/user/isAuth',
         users_api_secret_key: 'mirotalkweb_default_secret',
-        users: [
-            {
-                username: 'lms-system',
-                password: 'lms-token',
-                allowed_rooms: ['*'],
-            },
-        ],
+        users: [],
     },
     presenters: {
         list: [

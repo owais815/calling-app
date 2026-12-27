@@ -108,7 +108,7 @@ class Transcription {
                 show(transcriptionSpeechStop);
                 setColor(transcriptionSpeechStatus, 'lime');
                 if (transcription.isPersistentMode) transcription.isPersistent = true;
-                // No toast — transcription is a hidden audit feature
+                // No toast — the notice in the room already tells everyone
             };
 
             this.transcription.onresult = (e) => {
@@ -137,7 +137,7 @@ class Transcription {
             };
 
             this.transcription.onerror = function (event) {
-                // Silent — transcription is a hidden audit feature; errors must not surface to users
+                // Silent — the notice in the room already tells everyone about the transcript
                 console.warn('[Transcription] Error (hidden):', event.error);
             };
 
@@ -172,13 +172,13 @@ class Transcription {
     }
 
     sendTranscript(transcriptionData) {
-        // Transcription is a hidden audit feature — do not broadcast to participants.
+        // Not broadcast: participants see the standing notice instead.
         // All speech is captured locally by the teacher's WhisperRecorder.
         void transcriptionData;
     }
 
     handleTranscript(transcriptionData) {
-        // Transcription is a fully hidden audit feature — no UI, no sound, no popups.
+        // No panel, sound or popup: participants see the standing notice instead.
         // Just accumulate entries silently for WhisperRecorder to upload at session end.
         transcriptionData.text_data = filterXSS(transcriptionData.text_data);
         transcriptionData.peer_name = filterXSS(transcriptionData.peer_name);
@@ -210,7 +210,7 @@ class Transcription {
     }
 
     toggle() {
-        // Panel permanently hidden — transcription is a silent audit feature
+        // No live panel: everyone sees the notice in Room.html (#classTranscriptNotice) instead
     }
 
     toggleBg() {

@@ -1,6 +1,6 @@
 'use strict';
 
-if (location.href.substr(0, 5) !== 'https') location.href = 'https' + location.href.substr(4, location.href.length - 4);
+if (location.protocol !== 'https:' && location.hostname !== 'localhost') location.href = 'https' + location.href.substr(4, location.href.length - 4);
 
 /**
  * Mualim Ul Quran - Room component
@@ -14,9 +14,21 @@ if (location.href.substr(0, 5) !== 'https') location.href = 'https' + location.h
 // STATIC SETTINGS
 // ####################################################
 
-console.log('Window Location', window.location);
 
-const socket = io({ transports: ['websocket'] });
+// The class token (ClassToken.js on the server) is the only thing read from the address. The server
+// checks it again for every connection, so what the page shows from it cannot be used to get in.
+const classToken = new URLSearchParams(window.location.search).get('token') || '';
+const classClaims = (() => {
+    try {
+        const part = classToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+        return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(part), (c) => c.charCodeAt(0))));
+    } catch {
+        return {};
+    }
+})();
+const classFrames = (window.CLASS_APP && window.CLASS_APP.frames) || [];
+
+const socket = io({ transports: ['websocket'], auth: { token: classToken } });
 
 let survey = {
     enabled: true,
@@ -184,13 +196,12 @@ let room_id = getRoomId();
 // LMS INTEGRATION PARAMS
 // ####################################################
 
-const _lmsQs = new URLSearchParams(window.location.search);
-const lmsSessionId    = _lmsQs.get('lmsSessionId')    || '';
-const lmsCourseId     = _lmsQs.get('lmsCourseId')     || '';
-const lmsToken        = _lmsQs.get('lmsToken')         || '';
-const lmsApiUrl       = _lmsQs.get('lmsApiUrl')        || '';
-const lmsUserRole     = (_lmsQs.get('lmsUserRole')     || '').toLowerCase();
-const lmsProfileImage = _lmsQs.get('lmsProfileImage')  || '';
+const lmsSessionId    = classClaims.sid ? String(classClaims.sid) : '';
+const lmsCourseId     = classClaims.cid ? String(classClaims.cid) : '';
+const lmsToken        = classToken;
+const lmsApiUrl       = (window.CLASS_APP && window.CLASS_APP.lmsApiUrl) || '';
+const lmsUserRole     = String(classClaims.utype || '').toLowerCase();
+const lmsProfileImage = classClaims.image || '';
 
 let lmsAttendanceSheet = null;
 let lmsAttendanceStatuses = {};
@@ -302,11 +313,9 @@ function initClient() {
     transcription.init();
 
     // Whisper recorder — only for teacher/admin with an active LMS session
-    if (lmsSessionId && (lmsUserRole === 'teacher' || lmsUserRole === 'admin')) {
+    if (lmsSessionId && isPresenter && classClaims.transcribe === true) {
         whisperRecorder = new WhisperRecorder({
-            lmsSessionId,
-            lmsApiUrl,
-            lmsToken,
+            classToken,
         });
     }
 
@@ -472,15 +481,7 @@ function setTippy(elem, content, placement, allowHTML = false) {
 // ####################################################
 
 function getRoomId() {
-    let qs = new URLSearchParams(window.location.search);
-    let queryRoomId = filterXSS(qs.get('room'));
-    let roomId = queryRoomId ? queryRoomId : location.pathname.substring(6);
-    if (roomId == '') {
-        roomId = makeId(12);
-    }
-    console.log('Direct join', { room: roomId });
-    window.localStorage.lastRoom = roomId;
-    return roomId;
+    return classClaims.room || '';
 }
 
 function makeId(length) {
@@ -754,72 +755,24 @@ function hasVideoTrack(mediaStream) {
 // ####################################################
 
 function getScreen() {
-    let qs = new URLSearchParams(window.location.search);
-    let screen = filterXSS(qs.get('screen'));
-    if (screen) {
-        screen = screen.toLowerCase();
-        let queryScreen = screen === '1' || screen === 'true';
-        if (queryScreen != null && (navigator.getDisplayMedia || navigator.mediaDevices.getDisplayMedia)) {
-            console.log('Direct join', { screen: queryScreen });
-            return queryScreen;
-        }
-    }
-    console.log('Direct join', { screen: false });
-    return false;
+    return classClaims.presenter === true && Boolean(navigator.getDisplayMedia || navigator.mediaDevices?.getDisplayMedia);
 }
 
 function getNotify() {
-    let qs = new URLSearchParams(window.location.search);
-    let notify = filterXSS(qs.get('notify'));
-    if (notify) {
-        notify = notify.toLowerCase();
-        let queryNotify = notify === '1' || notify === 'true';
-        if (queryNotify != null) {
-            console.log('Direct join', { notify: queryNotify });
-            return queryNotify;
-        }
-    }
-    notify = localStorageSettings.share_on_join;
-    console.log('Direct join', { notify: notify });
-    return notify;
-}
-
-function getHideMeActive() {
-    let qs = new URLSearchParams(window.location.search);
-    let hide = filterXSS(qs.get('hide'));
-    let queryHideMe = false;
-    if (hide) {
-        hide = hide.toLowerCase();
-        queryHideMe = hide === '1' || hide === 'true';
-    }
-    console.log('Direct join', { hide: queryHideMe });
-    return queryHideMe;
-}
-
-function isPeerPresenter() {
-    let qs = new URLSearchParams(window.location.search);
-    let presenter = filterXSS(qs.get('isPresenter'));
-    if (presenter) {
-        presenter = presenter.toLowerCase();
-        let queryPresenter = presenter === '1' || presenter === 'true';
-        if (queryPresenter != null) {
-            console.log('Direct join Reconnect', { isPresenter: queryPresenter });
-            return queryPresenter;
-        }
-    }
-    console.log('Direct join Reconnect', { presenter: false });
     return false;
 }
 
+function getHideMeActive() {
+    return false;
+}
+
+function isPeerPresenter() {
+    return classClaims.presenter === true;
+}
+
 function getPeerName() {
-    const qs = new URLSearchParams(window.location.search);
-    const name = filterXSS(qs.get('name'));
-    if (isHtml(name)) {
-        console.log('Direct join', { name: 'Invalid name' });
-        return 'Invalid name';
-    }
-    console.log('Direct join', { name: name });
-    return name;
+    const name = filterXSS(classClaims.name || '');
+    return !name || isHtml(name) ? 'Participant' : name;
 }
 
 function getPeerUUID() {
@@ -832,28 +785,10 @@ function getPeerUUID() {
 }
 
 function getPeerToken() {
-    if (window.sessionStorage.peer_token) return window.sessionStorage.peer_token;
-    let qs = new URLSearchParams(window.location.search);
-    let token = filterXSS(qs.get('token'));
-    let queryToken = false;
-    if (token) {
-        queryToken = token;
-    }
-    console.log('Direct join', { token: queryToken });
-    return queryToken;
+    return classToken;
 }
 
 function getRoomPassword() {
-    let qs = new URLSearchParams(window.location.search);
-    let roomPassword = filterXSS(qs.get('roomPassword'));
-    if (roomPassword) {
-        let queryNoRoomPassword = roomPassword === '0' || roomPassword === 'false';
-        if (queryNoRoomPassword) {
-            roomPassword = false;
-        }
-        console.log('Direct join', { password: roomPassword });
-        return roomPassword;
-    }
     return false;
 }
 
@@ -884,7 +819,6 @@ function getPeerInfo() {
         peer_uuid: peer_uuid,
         peer_id: socket.id,
         peer_name: peer_name,
-        peer_token: peer_token,
         peer_presenter: isPresenter,
         peer_audio: isAudioAllowed,
         peer_video: isVideoAllowed,
@@ -1145,9 +1079,10 @@ function initVideoContainerShow(show = true) {
 }
 
 function checkMedia() {
+    // A class starts with microphone and camera off; a reconnect says otherwise.
     let qs = new URLSearchParams(window.location.search);
-    let audio = filterXSS(qs.get('audio'));
-    let video = filterXSS(qs.get('video'));
+    let audio = filterXSS(qs.get('audio') || 'false');
+    let video = filterXSS(qs.get('video') || 'false');
     if (audio) {
         audio = audio.toLowerCase();
         let queryPeerAudio = audio === '1' || audio === 'true';
@@ -1522,6 +1457,8 @@ function joinRoom(peer_name, room_id) {
             const whisperLabel = document.getElementById('whisperTranscriptLabel');
             if (whisperLabel) whisperLabel.textContent = 'Stop Transcript';
         }
+        // Everyone is told, for as long as the class lasts.
+        if (classClaims.transcribe === true) document.getElementById('classTranscriptNotice')?.classList.remove('hidden');
         //notify ? shareRoom() : sound('joined');
     }
 }
@@ -1677,7 +1614,7 @@ function roomIsReady() {
                 materialsBtn.onclick = () => toggleLmsPanel('materials');
             }
         }
-        // whisperTranscriptBtn intentionally NOT shown — transcription is a hidden audit feature
+        // whisperTranscriptBtn is not shown: the transcript starts by itself, with a notice to everyone
     BUTTONS.main.settingsButton && show(settingsButton);
     isAudioAllowed ? show(stopAudioButton) : BUTTONS.main.startAudioButton && show(startAudioButton);
     isVideoAllowed ? show(stopVideoButton) : BUTTONS.main.startVideoButton && show(startVideoButton);
@@ -1903,7 +1840,7 @@ function handleButtons() {
         }
     };
     // transcriptionButton and whisperTranscriptBtn onclick removed —
-    // transcription is a hidden audit feature with no manual user controls
+    // the class transcript has no manual controls
     transcriptionCloseBtn.onclick = () => {
         transcription.toggle();
     };
@@ -2840,7 +2777,7 @@ function handleSelects() {
         lS.setSettings(localStorageSettings);
         e.target.blur();
     };
-    // transcript settings UI handlers removed — transcription is a hidden audit feature
+    // transcript settings UI handlers removed: the class transcript has no manual controls
     // whiteboard options
     wbDrawingColorEl.onchange = () => {
         wbCanvas.freeDrawingBrush.color = wbDrawingColorEl.value;
@@ -3381,11 +3318,16 @@ function leaveFeedback() {
     });
 }
 
+/** Messages go only to the dashboards that may show a class. */
+function tellDashboard(message) {
+    for (const origin of classFrames) window.parent.postMessage(message, origin);
+}
+
 function redirectOnLeave() {
     // When embedded inside the LMS iframe, notify the parent to close the modal
     // instead of navigating (which would trigger an unwanted iframe reload event).
     if (window.parent !== window) {
-        window.parent.postMessage({ type: 'lmsLeaveCall' }, '*');
+        tellDashboard({ type: 'lmsLeaveCall' });
         return;
     }
     redirect && redirect.enabled ? openURL(redirect.url) : openURL('/');
@@ -3824,7 +3766,7 @@ async function showStarPicker() {
 
 // Listen for postMessage from the LMS parent
 window.addEventListener('message', async (e) => {
-    if (!e.data) return;
+    if (!e.data || !classFrames.includes(e.origin)) return;
     // LMS panel opened from header → close calling-app chat if open
     if (e.data.type === 'lmsCloseChat') {
         if (rc && rc.isChatOpen) rc.toggleChat();

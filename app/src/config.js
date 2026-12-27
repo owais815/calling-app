@@ -21,6 +21,10 @@ const IPv4 = getIPv4();
 
 const numWorkers = require('os').cpus().length;
 
+// Media ports. Other calling apps on the same server use 40000-40200.
+const rtcMinPort = Number(process.env.RTC_MIN_PORT || 40300);
+const rtcMaxPort = Number(process.env.RTC_MAX_PORT || 40400);
+
 module.exports = {
     console: {
         /*
@@ -38,8 +42,8 @@ module.exports = {
         },
         ssl: {
             // ssl/README.md
-            cert: '../ssl/cert.pem',
-            key: '../ssl/key.pem',
+            cert: process.env.SSL_CERT_PATH,
+            key: process.env.SSL_KEY_PATH,
         },
         cors: {
             /* 
@@ -111,7 +115,7 @@ module.exports = {
     },
     api: {
         // Secret key shared with LMS backend — set via CALLING_APP_API_SECRET env var
-        keySecret: process.env.CALLING_APP_API_SECRET || 'lms_calling_secret_2026',
+        keySecret: process.env.CALLING_APP_API_SECRET,
         // Define which endpoints are allowed
         allowed: {
             meetings: true,
@@ -127,7 +131,7 @@ module.exports = {
             JWT https://jwt.io/
             Securely manages credentials for host configurations and user authentication, enhancing security and streamlining processes.
          */
-        key: 'mirotalksfu_jwt_secret',
+        key: process.env.CALLING_APP_API_SECRET,
         exp: '1h',
     },
     oidc: {
@@ -174,13 +178,6 @@ module.exports = {
         users_api_endpoint: 'https://webrtc.mirotalk.com/api/v1/user/isAuth',
         users_api_secret_key: 'mirotalkweb_default_secret',
         users: [
-            {
-                // LMS system account — used by callingAppService.js token generation.
-                // username/password here must match what the backend embeds in the JWT.
-                username: 'lms-system',
-                password: 'lms-token',
-                allowed_rooms: ['*'],
-            },
         ],
     },
     presenters: {
@@ -189,10 +186,8 @@ module.exports = {
                 By default, the presenter is identified as the first participant to join the room, distinguished by their username and UUID. 
                 Additional layers can be added to specify valid presenters and co-presenters by setting designated usernames.
             */
-            'Ali Sher Abbasi',
-            'alisher2161@gmail.com',
         ],
-        join_first: true, // Set to true for traditional behavior, false to prioritize presenters
+        join_first: false, // Set to true for traditional behavior, false to prioritize presenters
     },
     chatGPT: {
         /*
@@ -220,7 +215,7 @@ module.exports = {
         apiKey: process.env.OPENAI_API_KEY || '',
         model: 'whisper-1',
         language: '', // ISO-639-1 language code; leave blank for auto-detect (handles mixed English/Urdu/Arabic)
-        lmsApiUrl: process.env.LMS_API_URL || 'http://localhost:8080',
+        lmsApiUrl: process.env.LMS_API_URL,
     },
     videoAI: {
         /*
@@ -361,7 +356,7 @@ module.exports = {
                 swapCameraButton: true,
                 chatButton: true,
                 raiseHandButton: true,
-                transcriptionButton: false, // hidden — transcription is a silent audit feature
+                transcriptionButton: false, // the class transcript starts by itself, with a notice to everyone
                 whiteboardButton: true,
                 emojiRoomButton: false,    // moved to main bar via emojiBarButton
                 settingsButton: true,
@@ -517,32 +512,32 @@ module.exports = {
                     protocol: 'udp',
                     ip: '0.0.0.0',
                     announcedAddress: IPv4,
-                    portRange: { min: 40000, max: 40000 + numWorkers },
+                    portRange: { min: rtcMinPort, max: rtcMinPort + numWorkers },
                 },
                 {
                     protocol: 'tcp',
                     ip: '0.0.0.0',
                     announcedAddress: IPv4,
-                    portRange: { min: 40000, max: 40000 + numWorkers },
+                    portRange: { min: rtcMinPort, max: rtcMinPort + numWorkers },
                 },
             ],
         },
         // WebRtcTransportOptions
         webRtcTransport: {
             listenInfos: [
-                // { protocol: 'udp', ip: IPv4, portRange: { min: 40000, max: 40100 } },
-                // { protocol: 'tcp', ip: IPv4, portRange: { min: 40000, max: 40100 } },
+                // { protocol: 'udp', ip: IPv4, portRange: { min: rtcMinPort, max: rtcMaxPort } },
+                // { protocol: 'tcp', ip: IPv4, portRange: { min: rtcMinPort, max: rtcMaxPort } },
                 {
                     protocol: 'udp',
                     ip: '0.0.0.0',
                     announcedAddress: process.env.MEDIASOUP_ANNOUNCED_IP || IPv4,
-                    portRange: { min: 40000, max: 40100 },
+                    portRange: { min: rtcMinPort, max: rtcMaxPort },
                 },
                 {
                     protocol: 'tcp',
                     ip: '0.0.0.0',
                     announcedAddress: process.env.MEDIASOUP_ANNOUNCED_IP || IPv4,
-                    portRange: { min: 40000, max: 40100 },
+                    portRange: { min: rtcMinPort, max: rtcMaxPort },
                 },
             ],
             initialAvailableOutgoingBitrate: 1000000,

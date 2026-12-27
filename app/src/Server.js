@@ -67,14 +67,14 @@ const checkXSS = require('./XSS.js');
 const Host = require('./Host');
 const Room = require('./Room');
 const Peer = require('./Peer');
+const classToken = require('./ClassToken');
+const ClassGate = require('./ClassGate');
 const ServerApi = require('./ServerApi');
 const Logger = require('./Logger');
 const log = new Logger('Server');
 
-// Warn early if transcript save target is still localhost — will fail on a multi-server production setup
-if (!process.env.LMS_API_URL) {
-    console.warn('[Config] LMS_API_URL is not set — transcript saves will target http://localhost:8080. Set LMS_API_URL in .env for production.');
-}
+// Stops here when a setting is missing: there are no fallback values.
+const classSettings = ClassGate.settings();
 const yaml = require('js-yaml');
 const swaggerUi = require('swagger-ui-express');
 const swaggerDocument = yaml.load(fs.readFileSync(path.join(__dirname, '/../api/swagger.yaml'), 'utf8'));
@@ -119,8 +119,8 @@ const httpsServer = BEHIND_PROXY
     ? http.createServer(app)
     : https.createServer(
           {
-              cert: fs.readFileSync(path.join(__dirname, config.server.ssl.cert), 'utf-8'),
-              key: fs.readFileSync(path.join(__dirname, config.server.ssl.key), 'utf-8'),
+              cert: fs.readFileSync(config.server.ssl.cert, 'utf-8'),
+              key: fs.readFileSync(config.server.ssl.key, 'utf-8'),
           },
           app,
       );
@@ -134,7 +134,7 @@ const io = socketIo(httpsServer, {
 const host = 'https://' + 'localhost' + ':' + config.server.listen.port; // config.server.listen.ip
 
 const jwtCfg = {
-    JWT_KEY: (config.jwt && config.jwt.key) || 'mirotalksfu_jwt_secret',
+    JWT_KEY: config.jwt.key,
     JWT_EXP: (config.jwt && config.jwt.exp) || '1h',
 };
 
@@ -318,7 +318,8 @@ function startServer() {
     // Start the app
     app.use(cors(corsOptions));
     app.use(compression());
-    app.use(express.json({ limit: '50mb' })); // Ensure the body parser can handle large files
+    app.use(ClassGate.gate(classSettings));
+    app.use(express.json({ limit: '2mb' })); // the largest body is a transcript
     app.use(express.static(dir.public));
     app.use(bodyParser.urlencoded({ extended: true }));
     app.use(bodyParser.raw({ type: 'video/webm', limit: '50mb' })); // handle raw binary data
@@ -770,62 +771,44 @@ function startServer() {
     // Browser collects transcript text via Web Speech API, then POSTs
     // the text here. This endpoint proxies it to the LMS backend using
     // the shared server secret (browser never sees the secret).
-    // Auth: x-lms-token header (JWT from LMS, length > 20)
-    // Body JSON: { lmsSessionId, transcriptText, lmsApiUrl? }
+    // Auth: x-class-token header; the class and the LMS address never come from the request.
+    // Body JSON: { transcriptText }
     // ###############################################################
 
-    app.post('/api/v1/save-transcript', async (req, res) => {
-        const lmsToken = req.headers['x-lms-token'] || '';
-        if (typeof lmsToken !== 'string' || lmsToken.length <= 20) {
-            return res.status(401).json({ message: 'Unauthorized' });
-        }
-
-        const { lmsSessionId, transcriptText, lmsApiUrl: bodyApiUrl } = req.body;
-        if (!lmsSessionId) return res.status(400).json({ message: 'lmsSessionId is required' });
-        if (!transcriptText) return res.status(400).json({ message: 'transcriptText is required' });
-
-        const lmsApiUrl = bodyApiUrl || config.whisper.lmsApiUrl || 'http://localhost:8080';
-
+    const saveTranscript = async (token, transcriptText) => {
+        const claims = classToken.read(token);
+        // Only the person presenting records; the class is the token's class.
+        if (!claims || !claims.presenter || !claims.transcribe) return 401;
+        if (typeof transcriptText !== 'string' || !transcriptText.trim()) return 400;
         try {
-            const lmsSaveUrl = `${lmsApiUrl}/api/class-schedule/sessions/${lmsSessionId}/transcript`;
-            const saveResp = await fetch(lmsSaveUrl, {
+            const response = await fetch(`${classSettings.lms}/api/class-schedule/sessions/${claims.sid}/transcript`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'x-calling-secret': config.api.keySecret,
+                    'x-class-token': token,
                 },
                 body: JSON.stringify({ transcriptText }),
+                redirect: 'error',
+                signal: AbortSignal.timeout(20000),
             });
-            if (!saveResp.ok) {
-                const errText = await saveResp.text().catch(() => '');
-                log.warn(`[SpeechTranscript] LMS save failed [${saveResp.status}]: ${errText}`);
-                return res.status(502).json({ message: 'LMS save failed', detail: errText });
-            }
-            log.info(`[SpeechTranscript] Saved transcript for session ${lmsSessionId}: ${transcriptText.length} chars`);
-            return res.json({ message: 'Transcript saved' });
+            if (response.ok) return 200;
+            log.warn(`[SpeechTranscript] The LMS refused the transcript of session ${claims.sid} [${response.status}]`);
         } catch (err) {
             log.error('[SpeechTranscript] Error:', err.message);
-            return res.status(500).json({ message: 'Server error', error: err.message });
         }
+        return 502;
+    };
+
+    app.post('/api/v1/save-transcript', async (req, res) => {
+        const status = await saveTranscript(req.headers['x-class-token'], req.body.transcriptText);
+        res.status(status).json({ message: status === 200 ? 'Transcript saved' : 'Transcript not saved' });
     });
 
-    // Beacon variant — token comes from JSON body (sendBeacon can't set headers)
+    // Beacon variant: sendBeacon cannot set headers, so the token is in the body.
     app.post('/api/v1/save-transcript-beacon', async (req, res) => {
-        const { lmsSessionId, transcriptText, lmsApiUrl: bodyApiUrl, lmsToken } = req.body;
-        if (!lmsToken || lmsToken.length <= 20) return res.status(401).end();
-        if (!lmsSessionId || !transcriptText) return res.status(400).end();
-
-        const lmsApiUrl = bodyApiUrl || config.whisper.lmsApiUrl || 'http://localhost:8080';
-        try {
-            await fetch(`${lmsApiUrl}/api/class-schedule/sessions/${lmsSessionId}/transcript`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'x-calling-secret': config.api.keySecret },
-                body: JSON.stringify({ transcriptText }),
-            });
-        } catch (err) {
-            log.warn('[SpeechTranscript beacon] Error:', err.message);
-        }
-        res.status(204).end();
+        const status = await saveTranscript(req.body.token, req.body.transcriptText);
+        res.status(status === 200 ? 204 : status).end();
     });
 
     // ###############################################################
@@ -1124,10 +1107,6 @@ function startServer() {
             middleware: config.middleware,
             server_listen: host,
             server_tunnel: tunnel,
-            hostConfig: hostCfg,
-            jwtCfg: jwtCfg,
-            presenters: config.presenters,
-            rest_api: restApi,
             mediasoup_worker_bin: mediasoup.workerBin,
             mediasoup_server_version: mediasoup.version,
             mediasoup_client_version: mediasoupClient.version,
@@ -1264,6 +1243,8 @@ function startServer() {
     // SOCKET IO
     // ####################################################
 
+    io.use(ClassGate.socketGate);
+
     io.on('connection', (socket) => {
         socket.on('clientError', (error) => {
             try {
@@ -1283,8 +1264,8 @@ function startServer() {
             }
         });
 
-        socket.on('createRoom', async ({ room_id }, callback) => {
-            socket.room_id = room_id;
+        // The room is the one in the class token (ClassGate.js), whatever the browser asks for.
+        socket.on('createRoom', async (_, callback) => {
 
             if (roomList.has(socket.room_id)) {
                 callback({ error: 'already exists' });
@@ -1303,6 +1284,17 @@ function startServer() {
                 });
             }
 
+            if (!dataObject || !dataObject.peer_info || roomList.get(socket.room_id).getPeer(socket.id)) return cb('unauthorized');
+            const { name, image, presenter: is_presenter } = socket.claims;
+            dataObject.room_id = socket.room_id;
+            Object.assign(dataObject.peer_info, {
+                peer_id: socket.id,
+                peer_name: name,
+                peer_image: image || null,
+                peer_presenter: is_presenter,
+            });
+            delete dataObject.peer_info.peer_token; // this object goes to everyone in the room
+
             // Get peer IPv4 (::1 Its the loopback address in ipv6, equal to 127.0.0.1 in ipv4)
             const peer_ip = getIpSocket(socket);
 
@@ -1317,59 +1309,8 @@ function startServer() {
 
             const room = roomList.get(socket.room_id);
 
-            const { peer_name, peer_id, peer_uuid, peer_token, os_name, os_version, browser_name, browser_version, peer_image } =
+            const { peer_name, peer_id, peer_uuid, os_name, os_version, browser_name, browser_version, peer_image } =
                 data.peer_info;
-
-            let is_presenter = true;
-
-            // User Auth required or detect token, we check if peer valid
-            if (hostCfg.user_auth || peer_token) {
-                // Check JWT
-                if (peer_token) {
-                    try {
-                        const validToken = await isValidToken(peer_token);
-
-                        if (!validToken) {
-                            return cb('unauthorized');
-                        }
-
-                        const { username, password, presenter } = checkXSS(decodeToken(peer_token));
-
-                        const isPeerValid = await isAuthPeer(username, password);
-
-                        if (!isPeerValid) {
-                            // redirect peer to login page
-                            return cb('unauthorized');
-                        }
-
-                        is_presenter =
-                            presenter === '1' ||
-                            presenter === 'true' ||
-                            (config.presenters.join_first && room.getPeers().size === 0);
-
-                        log.debug('[Join] - HOST PROTECTED - USER AUTH check peer', {
-                            ip: peer_ip,
-                            peer_username: username,
-                            peer_password: password,
-                            peer_valid: isPeerValid,
-                            peer_presenter: is_presenter,
-                        });
-                    } catch (err) {
-                        log.error('[Join] - JWT error', {
-                            error: err.message,
-                            token: peer_token,
-                        });
-                        return cb('unauthorized');
-                    }
-                } else {
-                    return cb('unauthorized');
-                }
-
-                const roomAllowedForUser = isRoomAllowedForUser('[Join]', peer_name, room.id);
-                if (!roomAllowedForUser) {
-                    return cb('notAllowed');
-                }
-            }
 
             // check if banned...
             if (room.isBanned(peer_uuid)) {
@@ -1406,21 +1347,11 @@ function startServer() {
                 peer_uuid: peer_uuid,
                 is_presenter: is_presenter,
             };
-            // first we check if the username match the presenters username
-            if (config.presenters && config.presenters.list && config.presenters.list.includes(peer_name)) {
-                presenters[socket.room_id][socket.id] = presenter;
-            } else {
-                // if not match the presenters username, the first one join room is the presenter
-                if (Object.keys(presenters[socket.room_id]).length === 0) {
-                    presenters[socket.room_id][socket.id] = presenter;
-                }
-            }
+            if (is_presenter) presenters[socket.room_id][socket.id] = presenter;
 
             log.info('[Join] - Connected presenters grp by roomId', presenters);
 
-            const isPresenter = peer_token
-                ? is_presenter
-                : await isPeerPresenter(socket.room_id, socket.id, peer_name, peer_uuid);
+            const isPresenter = is_presenter;
 
             const peer = room.getPeer(socket.id);
 
@@ -1600,6 +1531,8 @@ function startServer() {
             };
 
             const peer = room.getPeer(socket.id);
+
+            if (!peer || data.type === 'presenter') return;
 
             peer.updatePeerInfo(data);
 
@@ -1975,6 +1908,8 @@ function startServer() {
             const room = roomList.get(socket.room_id);
 
             const peer = room.getPeer(socket.id);
+
+            if (!peer || data.type === 'presenter') return;
 
             peer.updatePeerInfo(data);
 
@@ -2730,49 +2665,10 @@ function startServer() {
         return JSON.parse(JSON.stringify(value));
     }
 
-    async function isPeerPresenter(room_id, peer_id, peer_name, peer_uuid) {
-        try {
-            if (
-                config.presenters &&
-                config.presenters.join_first &&
-                (!presenters[room_id] || !presenters[room_id][peer_id])
-            ) {
-                // Presenter not in the presenters config list, disconnected, or peer_id changed...
-                for (const [existingPeerID, presenter] of Object.entries(presenters[room_id] || {})) {
-                    if (presenter.peer_name === peer_name) {
-                        log.info('Presenter found', {
-                            room: room_id,
-                            peer_id: existingPeerID,
-                            peer_name: peer_name,
-                        });
-                        return true;
-                    }
-                }
-                return false;
-            }
-
-            const isPresenter =
-                (config.presenters &&
-                    config.presenters.join_first &&
-                    typeof presenters[room_id] === 'object' &&
-                    Object.keys(presenters[room_id][peer_id]).length > 1 &&
-                    presenters[room_id][peer_id]['peer_name'] === peer_name &&
-                    presenters[room_id][peer_id]['peer_uuid'] === peer_uuid) ||
-                (config.presenters && config.presenters.list && config.presenters.list.includes(peer_name));
-
-            log.debug('isPeerPresenter', {
-                room_id: room_id,
-                peer_id: peer_id,
-                peer_name: peer_name,
-                peer_uuid: peer_uuid,
-                isPresenter: isPresenter,
-            });
-
-            return isPresenter;
-        } catch (err) {
-            log.error('isPeerPresenter', err);
-            return false;
-        }
+    /** Only the class token decides who presents. */
+    async function isPeerPresenter(room_id, peer_id) {
+        const peer = io.sockets.sockets.get(peer_id);
+        return Boolean(peer && peer.claims && peer.claims.room === room_id && peer.claims.presenter === true);
     }
 
     async function isAuthPeer(username, password) {

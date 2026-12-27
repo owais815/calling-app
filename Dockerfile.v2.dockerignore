@@ -1,0 +1,8 @@
+**
+!package.json
+!pnpm-lock.yaml
+!app
+!public
+app/ssl
+app/src/config.dev.js
+**/.env*
