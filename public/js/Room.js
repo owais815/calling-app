@@ -196,7 +196,8 @@ let room_id = getRoomId();
 // LMS INTEGRATION PARAMS
 // ####################################################
 
-const lmsSessionId    = classClaims.sid ? String(classClaims.sid) : '';
+// A class has a number; a meeting ("m-5") has no attendance sheet or transcript.
+const lmsSessionId    = Number(classClaims.sid) > 0 ? String(classClaims.sid) : '';
 const lmsCourseId     = classClaims.cid ? String(classClaims.cid) : '';
 const lmsToken        = classToken;
 const lmsApiUrl       = (window.CLASS_APP && window.CLASS_APP.lmsApiUrl) || '';
