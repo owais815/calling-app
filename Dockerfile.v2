@@ -1,7 +1,7 @@
 # The v2 class server. Built in GitHub Actions and shipped as an image, so nothing is
 # installed on the server. Exactly the locked package versions; no package scripts run
 # except mediasoup's own build.
-FROM node:20-slim AS build
+FROM node:22-slim AS build
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential python3 python3-pip
 RUN npm install --global --ignore-scripts pnpm@9.15.4
@@ -11,7 +11,7 @@ RUN pnpm install --prod --frozen-lockfile --ignore-scripts
 RUN cd node_modules/mediasoup && MESON_ARGS='-Dms_disable_liburing=true' MEDIASOUP_SKIP_WORKER_PREBUILT_DOWNLOAD=true node npm-scripts.mjs postinstall \
     && find -L worker/out -mindepth 2 -maxdepth 2 ! -name mediasoup-worker -exec rm -rf {} +
 
-FROM node:20-slim
+FROM node:22-slim
 WORKDIR /src
 ENV NODE_ENV=production
 COPY --from=build /src/node_modules node_modules

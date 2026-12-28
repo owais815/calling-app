@@ -4338,7 +4338,7 @@ async function loadPDF(pdfData, pages) {
     pdfData = pdfData instanceof Blob ? await readBlob(pdfData) : pdfData;
     const data = atob(pdfData.startsWith(Base64Prefix) ? pdfData.substring(Base64Prefix.length) : pdfData);
     try {
-        const pdf = await pdfjsLib.getDocument({ data }).promise;
+        const pdf = await pdfjsLib.getDocument({ data, isEvalSupported: false }).promise;
         const numPages = pdf.numPages;
         const canvases = await Promise.all(
             Array.from({ length: numPages }, (_, i) => {

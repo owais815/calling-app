@@ -242,16 +242,6 @@ module.exports = {
         password: 'your_password',
         sendTo: 'sfu.mirotalk@gmail.com',
     },
-    ngrok: {
-        /* 
-        Ngrok
-            1. Goto https://ngrok.com
-            2. Get started for free 
-            3. Copy YourNgrokAuthToken: https://dashboard.ngrok.com/get-started/your-authtoken
-        */
-        enabled: false,
-        authToken: '',
-    },
     sentry: {
         /*
         Sentry

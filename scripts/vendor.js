@@ -25,7 +25,7 @@ const PACKAGES = [
     ['flatpickr', '4.6.13', ['dist/flatpickr.min.css', 'dist/flatpickr.min.js', 'dist/themes/airbnb.css']],
     ['@simonwep/pickr', '1.9.1', ['dist/pickr.min.js', 'dist/themes/classic.min.css', 'dist/themes/monolith.min.css', 'dist/themes/nano.min.css']],
     ['bootstrap', '5.0.2', ['dist/css/bootstrap.min.css', 'dist/js/bootstrap.bundle.min.js']],
-    ['axios', '1.7.9', ['dist/axios.min.js']],
+    ['axios', '1.22.0', ['dist/axios.min.js']],
     ['ua-parser-js', '1.0.41', ['dist/ua-parser.min.js']],
     ['xss', '1.0.15', ['dist/xss.min.js']],
     ['marked', '15.0.12', ['marked.min.js']],

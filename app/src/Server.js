@@ -25,7 +25,6 @@ dependencies: {
     js-yaml                 : https://www.npmjs.com/package/js-yaml
     mediasoup               : https://www.npmjs.com/package/mediasoup
     mediasoup-client        : https://www.npmjs.com/package/mediasoup-client
-    ngrok                   : https://www.npmjs.com/package/ngrok
     openai                  : https://www.npmjs.com/package/openai
     qs                      : https://www.npmjs.com/package/qs
     socket.io               : https://www.npmjs.com/package/socket.io
@@ -59,7 +58,6 @@ const mediasoupClient = require('mediasoup-client');
 const http = require('http');
 const path = require('path');
 const axios = require('axios');
-const ngrok = require('ngrok');
 const jwt = require('jsonwebtoken');
 const fs = require('fs');
 const config = require('./config');
@@ -856,7 +854,7 @@ function startServer() {
             return res.status(400).send('RTMP server is not enabled or missing the config');
         }
 
-        const domainName = config.ngrok.enabled ? 'localhost' : req.headers.host.split(':')[0];
+        const domainName = req.headers.host.split(':')[0];
 
         const rtmpServer = rtmpCfg.server != '' ? rtmpCfg.server : false;
         const rtmpServerAppName = rtmpCfg.appName != '' ? rtmpCfg.appName : 'live';
@@ -1124,25 +1122,6 @@ function startServer() {
     }
 
     // ####################################################
-    // NGROK
-    // ####################################################
-
-    async function ngrokStart() {
-        try {
-            await ngrok.authtoken(config.ngrok.authToken);
-            await ngrok.connect(config.server.listen.port);
-            const api = ngrok.getApi();
-            const list = await api.listTunnels();
-            const tunnel = list.tunnels[0].public_url;
-            log.info('Server config', getServerConfig(tunnel));
-        } catch (err) {
-            log.error('Ngrok Start error: ', err.body);
-            await ngrok.kill();
-            process.exit(1);
-        }
-    }
-
-    // ####################################################
     // START SERVER
     // ####################################################
 
@@ -1161,9 +1140,6 @@ function startServer() {
             'font-family:monospace',
         );
 
-        if (config.ngrok.enabled && config.ngrok.authToken !== '') {
-            return ngrokStart();
-        }
         log.info('Server config', getServerConfig());
     });
 
@@ -2397,7 +2373,7 @@ function startServer() {
             if (!isPresenter) return cb(false);
 
             const room = roomList.get(socket.room_id);
-            const host = config.ngrok.enabled ? 'localhost' : socket.handshake.headers.host.split(':')[0];
+            const host = socket.handshake.headers.host.split(':')[0];
             const rtmp = await room.startRTMP(socket.id, room, host, 1935, `../${rtmpDir}/${file}`);
 
             if (rtmp !== false) rtmpFileStreamsCount++;
@@ -2437,7 +2413,7 @@ function startServer() {
             if (!isPresenter) return cb(false);
 
             const room = roomList.get(socket.room_id);
-            const host = config.ngrok.enabled ? 'localhost' : socket.handshake.headers.host.split(':')[0];
+            const host = socket.handshake.headers.host.split(':')[0];
             const rtmp = await room.startRTMPfromURL(socket.id, room, host, 1935, inputVideoURL);
 
             if (rtmp !== false) rtmpUrlStreamsCount++;
