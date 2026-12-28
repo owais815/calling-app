@@ -11,7 +11,7 @@ const classToken = require('./ClassToken');
 
 const ROOM_PAGE = path.join(__dirname, '../../', 'public/views/Room.html');
 const OPEN = new Set(['GET /config', 'GET /brand', 'GET /api/v1/meetings', 'POST /api/v1/save-transcript', 'POST /api/v1/save-transcript-beacon']);
-const ASSETS = /^\/(css|js|sfu|images|svg|sounds|fonts)\/|^\/(favicon\.ico|robots\.txt)$/;
+const ASSETS = /^\/(css|js|sfu|images|svg|sounds|fonts|vendor)\/|^\/(favicon\.ico|robots\.txt)$/;
 
 const list = (value) => String(value || '').split(',').map((v) => v.trim()).filter(Boolean);
 const origin = (value) => {
@@ -50,7 +50,8 @@ function gate({ lms, frames }) {
     const setup = `<script>window.CLASS_APP=${JSON.stringify({ lmsApiUrl: lms, frames }).replace(/</g, '\\u003c')}</script>`;
     return (req, res, next) => {
         res.set({
-            'Content-Security-Policy': `frame-ancestors ${frames.join(' ')}`,
+            // Scripts come from this server only (public/vendor); the page still has inline handlers of its own.
+            'Content-Security-Policy': `frame-ancestors ${frames.join(' ')}; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'`,
             'Referrer-Policy': 'no-referrer', // the address holds the class token
             'X-Content-Type-Options': 'nosniff',
         });

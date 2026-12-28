@@ -516,7 +516,8 @@ async function initRoom() {
 
 async function initEnumerateDevices() {
     console.log('01 ----> init Enumerate Devices');
-    await initEnumerateVideoDevices();
+    // A voice call does not ask for the camera; the camera button does when it is pressed.
+    if (classClaims.call !== 'voice') await initEnumerateVideoDevices();
     await initEnumerateAudioDevices();
     await initRoom();
 }
@@ -1080,10 +1081,11 @@ function initVideoContainerShow(show = true) {
 }
 
 function checkMedia() {
-    // A class starts with microphone and camera off; a reconnect says otherwise.
+    // A class starts with microphone and camera off; a reconnect says otherwise. A call starts
+    // with the microphone on, a video call with the camera too, as far as the browser allows them.
     let qs = new URLSearchParams(window.location.search);
-    let audio = filterXSS(qs.get('audio') || 'false');
-    let video = filterXSS(qs.get('video') || 'false');
+    let audio = filterXSS(qs.get('audio') || String(Boolean(classClaims.call) && isAudioAllowed));
+    let video = filterXSS(qs.get('video') || String(classClaims.call === 'video' && isVideoAllowed));
     if (audio) {
         audio = audio.toLowerCase();
         let queryPeerAudio = audio === '1' || audio === 'true';
@@ -1792,9 +1794,6 @@ function handleButtons() {
     };
     tabStylingBtn.onclick = (e) => {
         rc.openTab(e, 'tabStyling');
-    };
-    tabLanguagesBtn.onclick = (e) => {
-        rc.openTab(e, 'tabLanguages');
     };
     tabVideoAIBtn.onclick = (e) => {
         rc.openTab(e, 'tabVideoAI');
@@ -2940,8 +2939,12 @@ function handleInputs() {
 // EMOJI PIKER
 // ####################################################
 
+// The emoji list is served from here; without it the picker asks a public server.
+const emojiData = async () => (await fetch('/vendor/@emoji-mart/data@1.2.1/sets/15/native.json')).json();
+
 function handleChatEmojiPicker() {
     const pickerOptions = {
+        data: emojiData,
         theme: 'dark',
         onEmojiSelect: addEmojiToMsg,
     };
@@ -2956,6 +2959,7 @@ function handleChatEmojiPicker() {
 
 function handleRoomEmojiPicker() {
     const pickerRoomOptions = {
+        data: emojiData,
         theme: 'dark',
         onEmojiSelect: sendEmojiToRoom,
     };
