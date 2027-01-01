@@ -73,6 +73,20 @@ jobs:
           cp docker-compose.v2.yml ship/docker-compose.yml
           ls -lh ship
 
+      # Its settings are already there; qalms-release goes back by itself if the image does not answer.
+      - name: Release to the new server
+        env:
+          HOST: ${{ secrets.V2_HOST }}
+          HOST_KEY: ${{ secrets.V2_HOST_KEY }}
+          SSH_KEY: ${{ secrets.V2_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077; mkdir -p ~/.ssh; trap 'rm -f ~/.ssh/key' EXIT
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/key; printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          O="-i $HOME/.ssh/key -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes"
+          scp $O ship/image.tar.gz "deploy@$HOST:incoming/class-$GITHUB_SHA.tar.gz"
+          ssh $O "deploy@$HOST" "sudo /usr/local/sbin/qalms-release class $GITHUB_SHA"
+
       - name: Send to the server
         uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
         with:
